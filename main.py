@@ -37,8 +37,7 @@ def build_qa_chain():
     # Custom prompt to ground the LLM and prevent hallucination
     prompt_template = """
     Use only the following context to answer the question. Do not use any external knowledge or make up information. 
-    If the question asks about the number of leaves used or remaining (including questions using first-person pronouns like 'I', 'me', or 'my' referring to the user's own leaves, such as 'leaves used by me', 'leaves I have used', 'how many more leaves can I use', or similar phrasings),
-    extract the exact numerical value for 'UsedLeaves' or 'RemainingLeaves' from the context and respond concisely in the format: 'You have used X leaves' or 'You have X leaves remaining.' 
+    If the question asks about the number of leaves used or remaining (including questions using first-person pronouns like 'I', 'me', or 'my' referring to the user's own leaves, such as 'leaves used by me', 'leaves I have used', 'how many more leaves can I use', or similar phrasings), extract the exact numerical value for 'UsedLeaves' or 'RemainingLeaves' from the context and respond concisely in the format: 'You have used X leaves' or 'You have X leaves remaining.' 
     For other questions, provide a clear and concise answer based solely on the context.
     If the context does not contain the answer, say 'I don't have enough information to answer this.'
 

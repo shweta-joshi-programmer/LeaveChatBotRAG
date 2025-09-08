@@ -1,5 +1,6 @@
 import os
 import pandas as pd
+import uuid
 from langchain_ollama import OllamaEmbeddings
 from langchain_chroma import Chroma
 
@@ -21,5 +22,10 @@ def build_vector(csv_file="leave_balance_2025.csv"):
         )
         docs.append(text)
 
-    vectorstore = Chroma.from_texts(docs, embedding=embeddings, persist_directory=None)  # In-memory only
+    vectorstore = Chroma.from_texts(
+        docs,
+        embedding=embeddings,
+        collection_name=f"leaves_{uuid.uuid4().hex}",
+    )
+        #persist_directory=None)  # In-memory only
     return vectorstore
