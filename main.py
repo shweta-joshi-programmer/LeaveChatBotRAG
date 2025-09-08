@@ -2,10 +2,10 @@ from flask import Flask, render_template_string, request, redirect, url_for, ses
 import os
 import pandas as pd
 import datetime
-import shutil
-from vector import build_or_load_vector
+from vector import build_vector
 from langchain_ollama import OllamaLLM
 from langchain.chains import RetrievalQA
+from langchain.prompts import PromptTemplate
 
 # Flask setup
 app = Flask(__name__)
@@ -14,7 +14,6 @@ app.secret_key = "super_secret_key"  # change in production
 # File paths
 CREDENTIALS_FILE = "login_credentials.txt"
 CSV_FILE = "leave_balance_2025.csv"
-PERSIST_DIR = "chroma_db"
 
 # Load credentials
 def load_credentials():
@@ -31,10 +30,31 @@ credentials = load_credentials()
 
 # Build QA chain helper
 def build_qa_chain():
-    vectorstore = build_or_load_vector(CSV_FILE, persist_dir=PERSIST_DIR)
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 2})
+    vectorstore = build_vector(CSV_FILE)
+    retriever = vectorstore.as_retriever(search_kwargs={"k": 1})  # k=1 for user-specific precision
     llm = OllamaLLM(model="llama3.2")
-    return RetrievalQA.from_chain_type(llm=llm, retriever=retriever)
+
+    # Custom prompt to ground the LLM and prevent hallucination
+    prompt_template = """
+    Use only the following context to answer the question. Do not use any external knowledge or make up information. 
+    If the question asks about the number of leaves used or remaining (including questions using first-person pronouns like 'I', 'me', or 'my' referring to the user's own leaves, such as 'leaves used by me', 'leaves I have used', 'how many more leaves can I use', or similar phrasings),
+    extract the exact numerical value for 'UsedLeaves' or 'RemainingLeaves' from the context and respond concisely in the format: 'You have used X leaves' or 'You have X leaves remaining.' 
+    For other questions, provide a clear and concise answer based solely on the context.
+    If the context does not contain the answer, say 'I don't have enough information to answer this.'
+
+    Context: {context}
+
+    Question: {question}
+
+    Answer:
+    """
+    prompt = PromptTemplate(input_variables=["context", "question"], template=prompt_template)
+
+    return RetrievalQA.from_chain_type(
+        llm=llm, 
+        retriever=retriever, 
+        chain_type_kwargs={"prompt": prompt}
+    )
 
 # HTML Templates
 login_template = """
@@ -117,8 +137,6 @@ def working_days_between(start_date, end_date):
 
 def update_user_leaves(uid, start_date, end_date):
     """Update leaves in CSV if possible. Returns message."""
-    global qa_chain
-
     today = datetime.date.today()
     min_start = today + datetime.timedelta(days=1)
 
@@ -149,11 +167,6 @@ def update_user_leaves(uid, start_date, end_date):
     df.at[i, "RemainingLeaves"] = remaining - applied
     df.to_csv(CSV_FILE, index=False)
 
-    # 🔄 Force refresh vector DB right after CSV update
-    if os.path.exists(PERSIST_DIR):
-        shutil.rmtree(PERSIST_DIR, ignore_errors=True)
-    qa_chain = build_qa_chain()
-
     return f"Leave application approved! {applied} working days deducted."
 
 @app.route("/", methods=["GET", "POST"])
@@ -181,11 +194,7 @@ def chat():
             query = request.form["query"]
             query = f"My UserID is {uid}. {query}"  # restrict context
 
-            # 🔄 Always rebuild vector DB before answering
-            if os.path.exists(PERSIST_DIR):
-                shutil.rmtree(PERSIST_DIR, ignore_errors=True)
-            qa_chain = build_qa_chain()   # <- rebuild fresh each time
-
+            qa_chain = build_qa_chain()  # Build fresh each time
             response = qa_chain.run(query)
 
         elif "apply" in request.form:
@@ -196,10 +205,8 @@ def chat():
                 end_date = datetime.datetime.strptime(end_str, "%Y-%m-%d").date()
                 leave_msg = update_user_leaves(uid, start_date, end_date)
 
-                # 🔄 Rebuild vector DB immediately after apply
-                if os.path.exists(PERSIST_DIR):
-                    shutil.rmtree(PERSIST_DIR, ignore_errors=True)
-                qa_chain = build_qa_chain()   # <- refresh here too
+                # Rebuild QA chain immediately after CSV update
+                qa_chain = build_qa_chain()
 
             except Exception as e:
                 leave_msg = f"Error: {str(e)}"
@@ -210,7 +217,6 @@ def chat():
         response=response,
         leave_msg=leave_msg,
     )
-
 
 @app.route("/logout")
 def logout():
